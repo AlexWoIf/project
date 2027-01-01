@@ -1,4 +1,5 @@
 import os
+import re
 
 from dotenv import load_dotenv
 
@@ -19,6 +20,14 @@ class Config():
         self.tg_base_url = os.getenv('TG_API', 'https://api.telegram.org/bot')
         self.tg_webhook_url = os.getenv('TG_WEBHOOK_URL')
         self.tg_webhook_port = int(os.getenv('TG_WEBHOOK_PORT', '5000'))
+
+        self.tg_webhook_secret = os.getenv('TG_WEBHOOK_SECRET')
+        if self.tg_webhook_url and self.tg_webhook_port:
+            if not re.fullmatch(r'[A-Za-z0-9_-]{32,256}', self.tg_webhook_secret or ''):
+                raise ValueError(
+                    'TG_WEBHOOK_SECRET must contain 32-256 characters '
+                    'from A-Z, a-z, 0-9, _ and -'
+                )
 
         self.parameters = {
             'debug': os.getenv('DEBUG', 'False').lower() == 'true',

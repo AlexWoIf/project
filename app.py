@@ -183,7 +183,7 @@ def main():
         application.run_webhook(
             listen='0.0.0.0',
             port=app_config.tg_webhook_port,
-            secret_token='ASecretTokenIHaveChangedByNow',
+            secret_token=app_config.tg_webhook_secret,
             webhook_url=app_config.tg_webhook_url,
         )
     else:
