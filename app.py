@@ -1,7 +1,6 @@
 import logging
 
 import sentry_sdk
-from sentry_sdk.integrations.logging import LoggingIntegration
 from telegram import Update
 from telegram.constants import ParseMode
 from telegram.ext import (Application, CallbackQueryHandler, CommandHandler,
@@ -28,9 +27,31 @@ BASIC_MODE, = range(1)
 
 logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-    level=logging.DEBUG
+    level=logging.INFO
 )
-logging.getLogger("httpx").setLevel(logging.WARNING)
+for name in ('telegram', 'httpx', 'httpcore', 'sqlalchemy'):
+    logging.getLogger(name).setLevel(logging.WARNING)
+
+
+def sanitize_event(event, hint):
+    """Keep exception types and code locations only, without request data."""
+    errors = []
+    for error in event.get('exception', {}).get('values', []):
+        frames = error.get('stacktrace', {}).get('frames', [])
+        errors.append({
+            'type': error.get('type'),
+            'stacktrace': {'frames': [
+                {key: frame[key] for key in ('module', 'function', 'lineno')
+                 if key in frame}
+                for frame in frames
+            ]},
+        })
+    if not errors:
+        return None
+    clean = {key: event[key] for key in ('event_id', 'timestamp', 'level',
+                                         'environment', 'platform') if key in event}
+    clean['exception'] = {'values': errors}
+    return clean
 
 
 async def error_handler(update, context):
@@ -39,39 +60,10 @@ async def error_handler(update, context):
         to the bot admin.
     """
     logger = logging.getLogger(__name__)
-    logger.error(msg="Error during message processing.",
-                 exc_info=context.error)
-
+    logger.error("Error during message processing: %s", type(context.error).__name__)
     client = sentry_sdk.get_client()
-    if not client or not client.dsn:
-        logger.error("Не задан ключ для Sentry/GlitchTip)!")
-    else:
-        with sentry_sdk.isolation_scope() as scope:
-            if isinstance(update, Update):
-                if update.effective_user:
-                    scope.set_user({
-                        "id": str(update.effective_user.id),
-                        "username": update.effective_user.username,
-                        "name": update.effective_user.full_name
-                    })
-
-                if update.effective_chat:
-                    scope.set_tag("chat_id", str(update.effective_chat.id))
-                    scope.set_tag("chat_type", update.effective_chat.type)
-
-                if update.message and update.message.text:
-                    scope.set_context("Telegram Message", {
-                        "text": update.message.text,
-                        "message_id": update.message.message_id
-                    })
-                elif update.callback_query and update.callback_query.data:
-                    scope.set_context("Telegram Callback", {
-                        "data": update.callback_query.data,
-                        "origin_message_id": 
-                            update.callback_query.message.message_id 
-                            if update.callback_query.message else None
-                    })
-
+    if client and client.dsn:
+        with sentry_sdk.isolation_scope():
             sentry_sdk.capture_exception(context.error)
 
     message = ('Возникло исключение при обработке сообщения.\n')
@@ -82,32 +74,17 @@ async def error_handler(update, context):
         parse_mode=ParseMode.HTML)
 
 
-async def log_update(update: Update, _):
-    logger = logging.getLogger(__name__)
-    logger.info(f"📨 Processing update: {update.update_id}")
-    logger.info(f"📊 Update content: {update.to_dict()}")
-    # Логируем тип обновления
-    if update.message:
-        logger.info(f"💬 Message text: {update.message.text}")
-    if update.callback_query:
-        logger.info(f"🔘 Callback data: {update.callback_query.data}")
-
-
 def main():
     """Run the bot."""
     app_config = Config()
 
     if app_config.sentry_dsn:
-        sentry_logging = LoggingIntegration(
-            level=logging.INFO,
-            event_level=logging.ERROR,
-        )
         sentry_sdk.init(
             dsn=app_config.sentry_dsn,
             environment=app_config.environment,
-            enable_logs=True,
+            before_send=sanitize_event,
             auto_session_tracking=False,
-            integrations=[sentry_logging],
+            default_integrations=False,
         )
 
     logging.getLogger().setLevel(
@@ -172,9 +149,6 @@ def main():
 
     application.database = Database(app_config.db_url, )
     application.parameters = app_config.parameters
-
-    application.add_handler(MessageHandler(filters.ALL, log_update), group=-1)
-    application.add_handler(CallbackQueryHandler(log_update), group=-1)
 
     application.add_handler(conversation_handler)
     application.add_error_handler(error_handler)
