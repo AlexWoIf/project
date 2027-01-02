@@ -1,3 +1,5 @@
+from functools import wraps
+
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ParseMode
 
@@ -9,6 +11,21 @@ from queries import (add_all_episodes_from_kp_serial,
                      ignore_kp_episode, insert_kp_serial)
 
 
+def storage_chat_only(handler):
+    @wraps(handler)
+    async def guarded(update, context):
+        chat = update.effective_chat
+        storage_id = context.application.parameters.get('storage_chat_id')
+        if storage_id is None or chat is None or chat.id != storage_id:
+            if update.callback_query:
+                await update.callback_query.answer('Нет доступа', show_alert=True)
+            return
+        return await handler(update, context)
+
+    return guarded
+
+
+@storage_chat_only
 async def handle_add_command(update, context):
     args = context.args
     # with context.application.database.session() as db:
@@ -16,6 +33,7 @@ async def handle_add_command(update, context):
     await update.effective_chat.send_message(text=str(args))
 
 
+@storage_chat_only
 async def handle_get_command(update, context):
     '''
     Get information from kinopoisk.ru and store it in database.
@@ -55,6 +73,7 @@ async def handle_get_command(update, context):
     await update.effective_chat.send_message(msg, parse_mode=ParseMode.HTML)
 
 
+@storage_chat_only
 async def handle_exclude_callback(update, context):
     callback_query = update.callback_query
     _, kp_episode, page = callback_query.data.split('_')
@@ -65,6 +84,7 @@ async def handle_exclude_callback(update, context):
     await handle_delete_callback(update, context)
 
 
+@storage_chat_only
 async def handle_include_callback(update, context):
     callback_query = update.callback_query
     _, kp_episode, arg = callback_query.data.split('_')
@@ -80,6 +100,7 @@ async def handle_include_callback(update, context):
     await handle_delete_callback(update, context)
 
 
+@storage_chat_only
 async def handle_update_callback(update, context):
     callback_query = update.callback_query
     _, serial_id, page = callback_query.data.split('_')
@@ -88,15 +109,13 @@ async def handle_update_callback(update, context):
     await handle_delete_callback(update, context)
 
 
+@storage_chat_only
 async def handle_update_command(update, context):
     '''
     Show additional episodes for serial.
     Usage format:
     /update <serial_id> [<page>]
     '''
-    if update.effective_chat.id != context.application.parameters.get(
-                                                            'storage_chat_id'):
-        return
     args = context.args + ['0'] + ['1']
     serial_id = args and args[0].isdigit() and int(args[0]) or 0
     current_page = args and args[1].isdigit() and int(args[1]) or 1
