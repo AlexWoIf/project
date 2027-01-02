@@ -75,7 +75,10 @@ async def error_handler(update, context):
             sentry_sdk.capture_exception(context.error)
 
     message = ('Возникло исключение при обработке сообщения.\n')
-    chat_id = context.bot_data.get('storage_chat_id', '382219005')
+    chat_id = context.application.parameters.get('storage_chat_id')
+    if chat_id is None:
+        logger.error('Не задан STORAGE_CHAT_ID для уведомлений об ошибках')
+        return
     await context.bot.send_message(
         chat_id=chat_id,
         text=message,
