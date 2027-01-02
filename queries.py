@@ -398,7 +398,6 @@ def insert_kp_serial(db: Session, serial, episodes):
         )
     for season in episodes.get('items', []):
         for episode in season['episodes']:
-            # logging.error(episode)
             new_kp_serial.episodes.append(
                 KPEpisode(
                     season=episode['seasonNumber'],
@@ -470,7 +469,7 @@ def create_new_movie_request(db: Session, user_id: int, url: str,
 
         return movie_request
 
-    except SQLAlchemyError as e:
+    except SQLAlchemyError:
         db.rollback()
-        logging.error(f'Ошибка при сохранении запроса: {e}')
+        logging.error("Ошибка при сохранении запроса")
         return None
