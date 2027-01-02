@@ -1,28 +1,56 @@
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
-import admin
+from telegram import CallbackQuery, Chat, Message, Update, User
+from telegram.ext import CommandHandler
+
+import app
 
 
 class AdminAccessTests(IsolatedAsyncioTestCase):
-    async def test_denied_before_processing(self):
-        for name in ('add_command', 'get_command', 'update_command',
-                     'include_callback', 'exclude_callback', 'update_callback'):
-            for chat, params in ((SimpleNamespace(id=2), {'storage_chat_id': 1}),
-                                 (None, {'storage_chat_id': 1}),
-                                 (SimpleNamespace(id=1), {})):
-                with self.subTest(handler=name, chat=chat, params=params):
-                    query = AsyncMock() if name.endswith('callback') else None
-                    update = SimpleNamespace(effective_chat=chat, callback_query=query)
-                    context = SimpleNamespace(application=SimpleNamespace(parameters=params))
-                    await getattr(admin, 'handle_' + name)(update, context)
-                    if query:
-                        query.answer.assert_awaited_once()
+    def setUp(self):
+        self.callbacks = {}
+        for action in ('include', 'exclude', 'update'):
+            self.callbacks[action] = self.enterContext(
+                patch.object(app, f'handle_{action}_callback', new_callable=AsyncMock))
+        config = self.enterContext(patch('app.Config')).return_value
+        config.parameters = {'storage_chat_id': -1, 'debug': False}
+        config.sentry_dsn = config.tg_webhook_url = None
+        self.enterContext(patch('app.Database'))
+        self.enterContext(patch('app.Application'))
+        conversation = self.enterContext(patch('app.ConversationHandler'))
+        app.main()
+        self.handlers = conversation.call_args.kwargs['entry_points']
 
-    async def test_storage_chat_allowed(self):
-        chat = SimpleNamespace(id=-1, send_message=AsyncMock())
-        app = SimpleNamespace(parameters={'storage_chat_id': -1})
-        await admin.handle_add_command(SimpleNamespace(effective_chat=chat),
-                                       SimpleNamespace(application=app, args=[]))
-        chat.send_message.assert_awaited_once()
+    def test_command_filters(self):
+        commands = {next(iter(h.commands)): h for h in self.handlers
+                    if isinstance(h, CommandHandler)}
+        for name in ('add', 'get', 'update'):
+            for chat_id in (-1, -2):
+                message = Message(1, None, Chat(chat_id, 'group'), text='/' + name)
+                update = Update(1, message=message)
+                self.assertEqual(bool(commands[name].filters.check_update(update)),
+                                 chat_id == -1)
+
+    async def test_callback_routing(self):
+        user = User(1, 'Test', False)
+        for action, callback in self.callbacks.items():
+            for chat_id in (-1, -2, None):
+                with self.subTest(action=action, chat_id=chat_id):
+                    message = Message(1, None, Chat(chat_id, 'group')) if chat_id else None
+                    query = CallbackQuery('1', user, '1', message=message,
+                                          data=f'{action}_1_1')
+                    update = Update(1, callback_query=query)
+                    handler = next(h for h in self.handlers if h.check_update(update))
+                    context = SimpleNamespace()
+                    with patch.object(CallbackQuery, 'answer') as answer:
+                        await handler.handle_update(update, None, handler.check_update(update), context)
+                    if chat_id == -1:
+                        callback.assert_awaited_once_with(update, context)
+                        answer.assert_not_awaited()
+                    else:
+                        answer.assert_awaited_once()
+                    for target in self.callbacks.values():
+                        self.assertEqual(target.await_count, int(target is callback and chat_id == -1))
+                        target.reset_mock()

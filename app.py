@@ -114,6 +114,21 @@ def main():
         logging.DEBUG if app_config.parameters['debug'] else logging.INFO
     )
 
+    storage_chat = filters.Chat(app_config.parameters['storage_chat_id'])
+    admin_callbacks = {
+        'exclude': handle_exclude_callback,
+        'include': handle_include_callback,
+        'update': handle_update_callback,
+    }
+
+    async def handle_admin_callback(update, context):
+        # CallbackQueryHandler patterns only receive callback data.
+        query = update.callback_query
+        if query.message is None or not storage_chat.filter(query.message):
+            await query.answer('Нет доступа', show_alert=True)
+            return
+        return await admin_callbacks[context.matches[0].group(1)](update, context)
+
     conversation_handler = ConversationHandler(
         entry_points=[
             CommandHandler('start', handle_start_command),
@@ -124,15 +139,9 @@ def main():
             CommandHandler('rating', handle_rating_command),
             CommandHandler('search', handle_search_command),
             CommandHandler('serial', handle_serial_command),
-            CommandHandler(
-                'add', handle_add_command,
-                filters.Chat(app_config.parameters.get('storage_chat_id')),),
-            CommandHandler(
-                'get', handle_get_command,
-                filters.Chat(app_config.parameters.get('storage_chat_id')),),
-            CommandHandler(
-                'update', handle_update_command,
-                filters.Chat(app_config.parameters.get('storage_chat_id')),),
+            CommandHandler('add', handle_add_command, storage_chat),
+            CommandHandler('get', handle_get_command, storage_chat),
+            CommandHandler('update', handle_update_command, storage_chat),
             MessageHandler(
                 filters.TEXT & (~filters.COMMAND) &
                 (filters.Entity("url") | filters.Entity("text_link")),
@@ -144,15 +153,14 @@ def main():
             CallbackQueryHandler(handle_delete_callback, r'delete_'),
             CallbackQueryHandler(handle_details_callback, r'details_'),
             CallbackQueryHandler(handle_episodes_callback, r'episodes_'),
-            CallbackQueryHandler(handle_exclude_callback, r'exclude_'),
-            CallbackQueryHandler(handle_include_callback, r'include_'),
+            CallbackQueryHandler(
+                handle_admin_callback, rf"^({'|'.join(admin_callbacks)})_"),
             CallbackQueryHandler(handle_play_callback, r'play_'),
             CallbackQueryHandler(handle_rating_callback, r'rating_'),
             CallbackQueryHandler(handle_search_callback, r'search_'),
             CallbackQueryHandler(handle_seasons_callback, r'seasons_'),
             CallbackQueryHandler(handle_text_callback, r'text_'),
             CallbackQueryHandler(handle_history_callback, r'history_'),
-            CallbackQueryHandler(handle_update_callback, r'update_'),
             CallbackQueryHandler(handle_unknown_callback),
         ],
         states={
