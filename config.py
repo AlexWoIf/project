@@ -19,6 +19,7 @@ class Config():
         self.tg_base_url = os.getenv('TG_API', 'https://api.telegram.org/bot')
         self.tg_webhook_url = os.getenv('TG_WEBHOOK_URL')
         self.tg_webhook_port = int(os.getenv('TG_WEBHOOK_PORT', '5000'))
+        self.tg_webhook_secret = os.getenv('TG_WEBHOOK_SECRET', '')
 
         self.parameters = {
             'debug': os.getenv('DEBUG', 'False').lower() == 'true',
